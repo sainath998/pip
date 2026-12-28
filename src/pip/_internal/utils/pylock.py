@@ -22,6 +22,7 @@ from pip._vendor.packaging.version import Version
 from pip._internal.exceptions import DiagnosticPipError, InstallationError
 from pip._internal.models.link import Link
 from pip._internal.utils.compat import tomllib
+from pip._internal.utils.misc import remove_auth_from_url
 from pip._internal.utils.urls import path_to_url, url_to_path
 
 if TYPE_CHECKING:
@@ -37,6 +38,10 @@ def _pylock_package_from_install_requirement(
     dist = ireq.get_dist()
     download_info = ireq.download_info
     assert download_info
+    # Credentials must not be written into pylock.toml, which is meant to be
+    # shared and committed; authentication is left to .netrc or keyring.
+    url = remove_auth_from_url(download_info.url)
+
     package_version = None
     package_vcs = None
     package_directory = None
@@ -47,7 +52,7 @@ def _pylock_package_from_install_requirement(
         if download_info.vcs_info:
             package_vcs = PackageVcs(
                 type=download_info.vcs_info.vcs,
-                url=download_info.url,
+                url=url,
                 path=None,
                 requested_revision=download_info.vcs_info.requested_revision,
                 commit_id=download_info.vcs_info.commit_id,
@@ -72,7 +77,7 @@ def _pylock_package_from_install_requirement(
             if not download_info.archive_info.hashes:
                 raise NotImplementedError()
             package_archive = PackageArchive(
-                url=download_info.url,
+                url=url,
                 path=None,
                 hashes=download_info.archive_info.hashes,
                 subdirectory=download_info.subdirectory,
@@ -85,19 +90,19 @@ def _pylock_package_from_install_requirement(
         if download_info.archive_info:
             if not download_info.archive_info.hashes:
                 raise NotImplementedError()
-            link = Link(download_info.url)
+            link = Link(url)
             if link.is_wheel:
                 package_wheels = [
                     PackageWheel(
                         name=link.filename,
-                        url=download_info.url,
+                        url=url,
                         hashes=download_info.archive_info.hashes,
                     )
                 ]
             else:
                 package_sdist = PackageSdist(
                     name=link.filename,
-                    url=download_info.url,
+                    url=url,
                     hashes=download_info.archive_info.hashes,
                 )
         else:

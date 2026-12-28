@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -14,8 +16,10 @@ from pip._vendor.packaging.pylock import (
 )
 
 from pip._internal.exceptions import InstallationError
+from pip._internal.models.direct_url import ArchiveInfo, DirectUrl, VcsInfo
 from pip._internal.utils.pylock import (
     _package_dist_url,
+    _pylock_package_from_install_requirement,
     package_archive_requirement_url,
     package_directory_requirement_url,
     package_sdist_requirement_url,
@@ -255,3 +259,106 @@ def test_package_wheel_requirement_url(
     assert package_wheel_requirement_url(
         pylock_path_or_url, package_wheel
     ) == _adapt_full_path_url(expected)
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        (
+            "https://user:secret@example.com/demo-1.0.tar.gz",
+            "https://example.com/demo-1.0.tar.gz",
+        ),
+        (
+            "https://example.com/demo-1.0.tar.gz",
+            "https://example.com/demo-1.0.tar.gz",
+        ),
+    ],
+)
+def test_pylock_package_strips_auth_direct_archive(
+    tmp_path: Path, url: str, expected: str
+) -> None:
+    ireq: Any = SimpleNamespace(
+        is_direct=True,
+        download_info=DirectUrl(
+            url=url,
+            archive_info=ArchiveInfo(hashes={"sha256": "abc"}),
+        ),
+        get_dist=lambda: SimpleNamespace(canonical_name="demo", version="1.0"),
+    )
+    pkg = _pylock_package_from_install_requirement(ireq, tmp_path)
+    assert pkg.archive is not None
+    assert pkg.archive.url == expected
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        (
+            "https://user:secret@example.com/org/demo.git",
+            "https://example.com/org/demo.git",
+        ),
+        (
+            "https://example.com/org/demo.git",
+            "https://example.com/org/demo.git",
+        ),
+    ],
+)
+def test_pylock_package_strips_auth_direct_vcs(
+    tmp_path: Path, url: str, expected: str
+) -> None:
+    ireq: Any = SimpleNamespace(
+        is_direct=True,
+        download_info=DirectUrl(
+            url=url,
+            vcs_info=VcsInfo(vcs="git", commit_id="a" * 40),
+        ),
+        get_dist=lambda: SimpleNamespace(canonical_name="demo", version="1.0"),
+    )
+    pkg = _pylock_package_from_install_requirement(ireq, tmp_path)
+    assert pkg.vcs is not None
+    assert pkg.vcs.url == expected
+
+
+@pytest.mark.parametrize(
+    "url,expected,is_wheel",
+    [
+        (
+            "https://user:secret@example.com/demo-1.0-py3-none-any.whl",
+            "https://example.com/demo-1.0-py3-none-any.whl",
+            True,
+        ),
+        (
+            "https://example.com/demo-1.0-py3-none-any.whl",
+            "https://example.com/demo-1.0-py3-none-any.whl",
+            True,
+        ),
+        (
+            "https://user:secret@example.com/demo-1.0.tar.gz",
+            "https://example.com/demo-1.0.tar.gz",
+            False,
+        ),
+        (
+            "https://example.com/demo-1.0.tar.gz",
+            "https://example.com/demo-1.0.tar.gz",
+            False,
+        ),
+    ],
+)
+def test_pylock_package_strips_auth_wheel_and_sdist(
+    tmp_path: Path, url: str, expected: str, is_wheel: bool
+) -> None:
+    ireq: Any = SimpleNamespace(
+        is_direct=False,
+        download_info=DirectUrl(
+            url=url,
+            archive_info=ArchiveInfo(hashes={"sha256": "abc"}),
+        ),
+        get_dist=lambda: SimpleNamespace(canonical_name="demo", version="1.0"),
+    )
+    pkg = _pylock_package_from_install_requirement(ireq, tmp_path)
+    if is_wheel:
+        assert pkg.wheels is not None
+        assert pkg.wheels[0].url == expected
+    else:
+        assert pkg.sdist is not None
+        assert pkg.sdist.url == expected
